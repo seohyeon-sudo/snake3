@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>🐍 3D SNAKE 게임 (Three.js)</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #050505;
+      color: #fff;
+      font-family: 'Nanum Gothic', 'Malgun Gothic', sans-serif;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #ui {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 30px;
+      box-sizing: border-box;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    h1 {
+      pointer-events: auto;
+      color: #00ff88;
+      font-size: 2.5rem;
+      margin-bottom: 10px;
+      text-shadow: 0 0 15px #00ff88;
+      letter-spacing: 2px;
+    }
+
+    .score-board {
+      pointer-events: auto;
+      display: flex;
+      gap: 25px;
+      margin-bottom: 30px;
+      font-size: 1.3rem;
+      font-weight: bold;
+      background: rgba(0, 0, 0, 0.6);
+      padding: 12px 28px;
+      border-radius: 14px;
+      border: 2px solid #00ff88;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 0 20px rgba(0, 255, 136, 0.3);
+    }
+
+    .score-board span {
+      color: #00ff88;
+    }
+
+    #gameOver {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.9);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      z-index: 20;
+      text-align: center;
+    }
+
+    #gameOver h2 {
+      color: #ff4444;
+      font-size: 3.5rem;
+      margin-bottom: 10px;
+      text-shadow: 0 0 20px #ff4444;
+    }
+
+    #gameOver p {
+      color: #fff;
+      font-size: 1.8rem;
+      margin-bottom: 25px;
+    }
+
+    #gameOver p span {
+      color: #00ff88;
+    }
+
+    button {
+      pointer-events: auto;
+      padding: 14px 32px;
+      font-size: 1.3rem;
+      font-weight: bold;
+      color: #000;
+      background: #00ff88;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.2s;
+      box-shadow: 0 0 15px rgba(0, 255, 136, 0.5);
+    }
+
+    button:hover {
+      background: #00cc6a;
+      transform: translateY(-3px);
+      box-shadow: 0 0 25px rgba(0, 255, 136, 0.8);
+    }
+
+    button:active {
+      transform: translateY(0);
+    }
+
+    .hint {
+      pointer-events: auto;
+      margin-top: 30px;
+      color: #666;
+      font-size: 0.95rem;
+      line-height: 1.6;
+    }
+
+    canvas {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="ui">
+    <h1>🐍 3D SNAKE 게임</h1>
+
+    <div class="score-board">
+      <div>점수: <span id="score">0</span></div>
+      <div>최고점수: <span id="highScore">0</span></div>
+    </div>
+
+    <div id="gameOver">
+      <h2>게임 오버!</h2>
+      <p>최종 점수: <span id="finalScore">0</span></p>
+      <button onclick="resetGame()">다시 시작</button>
+    </div>
+
+    <div class="hint">
+      방향키 / WASD로 이동 · 스페이스바: 일시정지 · 마우스 드래그: 카메라 회전
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ---------- 설정 ----------
+    const GRID = 15;           // 격자 크기 (15x15)
+    const HALF = Math.floor(GRID / 2); // 7
+    const CELL_SIZE = 1;
+
+    // ---------- 상태 ----------
+    let score = 0;
+    let highScore = localStorage.getItem('snake3dHighScore') || 0;
+    let isPaused = false;
+    let gameOver = false;
+    let moveInterval = 200;    // 이동 간격 (ms)
+    let accumulator = 0;
+    let lastTime = 0;
+
+    let direction = { x: 1, y: 0, z: 0 };
+    let nextDirection = null;
+
+    let snake = [
+      { x: 0, y: 0, z: 0 },
+      { x: -1, y: 0, z: 0 },
+      { x: -2, y: 0, z: 0 }
+    ];
+
+    let snakeMeshes = [];
+    let snakeGroup;
+    let food = { x: 5, y: 0, z: 0 };
+    let foodMesh;
+
+    // ---------- Three.js 객체 ----------
+    let scene, camera, renderer, controls;
+
+    function initThree() {
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x050505);
+      scene.fog = new THREE.Fog(0x050505, 10, 40);
+
+      camera = new THREE.PerspectiveCamera(
+        60,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        100
+      );
+      camera.position.set(8, 11, 9);
+      camera.lookAt(0, 0, 0);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      document.body.appendChild(renderer.domElement);
+
+      // 조명
+      const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+      scene.add(ambientLight);
+
+      const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+      dirLight.position.set(10, 20, 10);
+      dirLight.castShadow = true;
+      scene.add(dirLight);
+
+      const pointLight = new THREE.PointLight(0x00ff88, 1, 30);
+      pointLight.position.set(0, 10, 0);
+      scene.add(pointLight);
+
+      // 바닥 그리드
+      const grid = new THREE.GridHelper(GRID, GRID, 0x333333, 0x111111);
+      scene.add(grid);
+
+      // 카메라 컨트롤
+      controls = new OrbitControls(camera, renderer.domElement);
+      controls.target.set(0, 0, 0);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.minDistance = 5;
+      controls.maxDistance = 40;
+      controls.enablePan = false;
+
+      // 뱀 그룹
+      snakeGroup = new THREE.Group();
+      scene.add(snakeGroup);
+
+      // 먹이
+      const foodGeo = new THREE.SphereGeometry(0.38, 24, 24);
+      const foodMat = new THREE.MeshStandardMaterial({
+        color: 0xff4444,
+        emissive: 0xff4444,
+        emissiveIntensity: 0.8
+      });
+      foodMesh = new THREE.Mesh(foodGeo, foodMat);
+      const foodLight = new THREE.PointLight(0xff4444, 2, 6);
+      foodMesh.add(foodLight);
+      scene.add(foodMesh);
+
+      // 이벤트
+      window.addEventListener('resize', onWindowResize);
+      window.addEventListener('keydown', onKeyDown);
+
+      resetGame();
+      animate();
+    }
+
+    function onWindowResize() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function onKeyDown(e) {
+      if (e.key === ' ') {
+        isPaused = !isPaused;
+        return;
+      }
+
+      const map = {
+        ArrowUp:    { x: 0, z: -1 },
+        KeyW:       { x: 0, z: -1 },
+        ArrowDown:  { x: 0, z: 1 },
+        KeyS:       { x: 0, z: 1 },
+        ArrowLeft:  { x: -1, z: 0 },
+        KeyA:       { x: -1, z: 0 },
+        ArrowRight: { x: 1, z: 0 },
+        KeyD:       { x: 1, z: 0 }
+      };
+
+      const m = map[e.code];
+      if (m) {
+        nextDirection = { x: m.x, y: 0, z: m.z };
+      }
+    }
+
+    // ---------- 게임 로직 ----------
+    function resetGame() {
+      score = 0;
+      direction = { x: 1, y: 0, z: 0 };
+      nextDirection = null;
+      snake = [
+        { x: 0, y: 0, z: 0 },
+        { x: -1, y: 0, z: 0 },
+        { x: -2, y: 0, z: 0 }
+      ];
+
+      // 기존 메쉬 제거
+      snakeMeshes.forEach(m => {
+        snakeGroup.remove(m);
+        m.geometry.dispose();
+        m.material.dispose();
+      });
+      snakeMeshes = [];
+
+      // 초기 뱀 메쉬 생성
+      snake.forEach((s, i) => addSegment(s.x, s.y, s.z, i === 0));
+
+      placeFood();
+      gameOver = false;
+      isPaused = false;
+      moveInterval = 200;
+      accumulator = 0;
+
+      document.getElementById('gameOver').style.display = 'none';
+      updateUI();
+    }
+
+    function addSegment(x, y, z, isHead) {
+      const geo = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+      const mat = new THREE.MeshStandardMaterial({
+        color: isHead ? 0x00ff88 : 0x00aa66
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, 0.4, z); // y=0.4로 바닥에 살짝 붙임
+      snakeGroup.add(mesh);
+      snakeMeshes.push(mesh);
+    }
+
+    function refreshSnakeMeshes() {
+      snakeMeshes.forEach(m => {
+        snakeGroup.remove(m);
+        m.geometry.dispose();
+        m.material.dispose();
+      });
+      snakeMeshes = [];
+      snake.forEach((s, i) => addSegment(s.x, s.y, s.z, i === 0));
+    }
+
+    function placeFood() {
+      let valid = false;
+      while (!valid) {
+        food.x = Math.floor(Math.random() * GRID) - HALF;
+        food.z = Math.floor(Math.random() * GRID) - HALF;
+        food.y = 0;
+        valid = true;
+        for (let s of snake) {
+          if (s.x === food.x && s.z === food.z) {
+            valid = false;
+            break;
+          }
+        }
+      }
+      foodMesh.position.set(food.x, 0.38, food.z);
+    }
+
+    function update() {
+      // 방향 적용 (직진 reversal 방지)
+      if (nextDirection) {
+        const nd = nextDirection;
+        if (!(nd.x === -direction.x && nd.z === -direction.z)) {
+          direction = nd;
+        }
+        nextDirection = null;
+      }
+
+      const head = {
+        x: snake[0].x + direction.x,
+        y: 0,
+        z: snake[0].z + direction.z
+      };
+
+      // 벽 충돌
+      if (Math.abs(head.x) > HALF || Math.abs(head.z) > HALF) {
+        endGame();
+        return;
+      }
+
+      // 몸 충돌
+      for (let s of snake) {
+        if (head.x === s.x && head.z === s.z) {
+          endGame();
+          return;
+        }
+      }
+
+      snake.unshift(head);
+
+      // 먹이 섭취
+      if (head.x === food.x && head.z === food.z) {
+        score += 10;
+        if (score > highScore) {
+          highScore = score;
+          localStorage.setItem('snake3dHighScore', highScore);
+        }
+        updateUI();
+        placeFood();
+        if (moveInterval > 80) moveInterval -= 5;
+      } else {
+        snake.pop();
+      }
+
+      refreshSnakeMeshes();
+    }
+
+    function endGame() {
+      gameOver = true;
+      document.getElementById('finalScore').textContent = score;
+      document.getElementById('gameOver').style.display = 'flex';
+    }
+
+    function updateUI() {
+      document.getElementById('score').textContent = score;
+      document.getElementById('highScore').textContent = highScore;
+    }
+
+    // ---------- 메인 루프 ----------
+    function animate(t = 0) {
+      requestAnimationFrame(animate);
+
+      const dt = t - lastTime;
+      lastTime = t;
+
+      if (!isPaused && !gameOver) {
+        accumulator += dt;
+        while (accumulator >= moveInterval) {
+          accumulator -= moveInterval;
+          update();
+        }
+      }
+
+      // 먹이 회전 애니메이션
+      if (foodMesh) {
+        foodMesh.rotation.y += 0.03;
+        foodMesh.rotation.x += 0.02;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    // 전역 함수 (HTML 버튼에서 호출)
+    window.resetGame = resetGame;
+
+    // 시작
+    initThree();
+  </script>
+</body>
+</html>
